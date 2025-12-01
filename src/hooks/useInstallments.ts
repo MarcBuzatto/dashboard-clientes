@@ -19,13 +19,11 @@ export function useInstallments(projectId: string) {
   return useQuery({
     queryKey: ["installments", projectId],
     queryFn: async () => {
-      const q = query(
-        collection(db, "installments"),
-        where("project_id", "==", projectId),
-        orderBy("installment_number", "asc")
-      );
+      // Evita índice composto (where + orderBy) e ordena em memória
+      const q = query(collection(db, "installments"), where("project_id", "==", projectId));
       const snap = await getDocs(q);
-      return snap.docs.map(d => ({ id: d.id, ...(d.data() as any) })) as Installment[];
+      const items = snap.docs.map(d => ({ id: d.id, ...(d.data() as any) })) as Installment[];
+      return items.sort((a, b) => Number(a.installment_number) - Number(b.installment_number));
     },
     enabled: !!projectId,
   });
