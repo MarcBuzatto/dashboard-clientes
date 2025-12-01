@@ -1,7 +1,19 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { supabase } from "@/integrations/supabase/client";
-import { Project, ProjectStatus, PaymentStatus } from "@/types/database";
+import { Project, ProjectStatus, PaymentStatus, Client } from "@/types/database";
 import { toast } from "@/hooks/use-toast";
+import { db, nowIso } from "@/integrations/firebase/client";
+import {
+  collection,
+  getDocs,
+  getDoc,
+  doc,
+  addDoc,
+  updateDoc,
+  deleteDoc,
+  query,
+  orderBy,
+  where,
+} from "firebase/firestore";
 
 interface ProjectFilters {
   clientId?: string;
@@ -14,27 +26,25 @@ export function useProjects(filters?: ProjectFilters) {
   return useQuery({
     queryKey: ["projects", filters],
     queryFn: async () => {
-      let query = supabase
-        .from("projects")
-        .select("*, client:clients(*)")
-        .order("created_at", { ascending: false });
+      const q = query(collection(db, "projects"), orderBy("created_at", "desc"));
+      const snap = await getDocs(q);
+      let projects = snap.docs.map((d) => ({ id: d.id, ...(d.data() as any) })) as Project[];
 
-      if (filters?.clientId) {
-        query = query.eq("client_id", filters.clientId);
-      }
-      if (filters?.status) {
-        query = query.eq("status", filters.status);
-      }
-      if (filters?.paymentStatus) {
-        query = query.eq("payment_status", filters.paymentStatus);
-      }
-      if (filters?.technology) {
-        query = query.contains("technologies", [filters.technology]);
-      }
+      // Filtros em memória (simplificação; pode otimizar com queries compostas)
+      if (filters?.clientId) projects = projects.filter(p => p.client_id === filters.clientId);
+      if (filters?.status) projects = projects.filter(p => p.status === filters.status);
+      if (filters?.paymentStatus) projects = projects.filter(p => p.payment_status === filters.paymentStatus);
+      if (filters?.technology) projects = projects.filter(p => p.technologies?.includes(filters.technology!));
 
-      const { data, error } = await query;
-      if (error) throw error;
-      return data as Project[];
+      // Carrega clientes associados
+      const clientIds = Array.from(new Set(projects.map(p => p.client_id).filter(Boolean)));
+      const clientsMap: Record<string, Client> = {};
+      await Promise.all(clientIds.map(async (cid) => {
+        const cref = doc(db, "clients", cid);
+        const csnap = await getDoc(cref);
+        if (csnap.exists()) clientsMap[cid] = { id: csnap.id, ...(csnap.data() as any) } as Client;
+      }));
+      return projects.map(p => ({ ...p, client: clientsMap[p.client_id] }));
     },
   });
 }
@@ -43,14 +53,16 @@ export function useProject(id: string) {
   return useQuery({
     queryKey: ["projects", id],
     queryFn: async () => {
-      const { data, error } = await supabase
-        .from("projects")
-        .select("*, client:clients(*)")
-        .eq("id", id)
-        .maybeSingle();
-
-      if (error) throw error;
-      return data as Project | null;
+      const pref = doc(db, "projects", id);
+      const psnap = await getDoc(pref);
+      if (!psnap.exists()) return null;
+      const project = { id: psnap.id, ...(psnap.data() as any) } as Project;
+      if (project.client_id) {
+        const cref = doc(db, "clients", project.client_id);
+        const csnap = await getDoc(cref);
+        if (csnap.exists()) project.client = { id: csnap.id, ...(csnap.data() as any) } as Client;
+      }
+      return project;
     },
     enabled: !!id,
   });
@@ -60,14 +72,9 @@ export function useClientProjects(clientId: string) {
   return useQuery({
     queryKey: ["projects", "client", clientId],
     queryFn: async () => {
-      const { data, error } = await supabase
-        .from("projects")
-        .select("*")
-        .eq("client_id", clientId)
-        .order("created_at", { ascending: false });
-
-      if (error) throw error;
-      return data as Project[];
+      const q = query(collection(db, "projects"), where("client_id", "==", clientId), orderBy("created_at", "desc"));
+      const snap = await getDocs(q);
+      return snap.docs.map(d => ({ id: d.id, ...(d.data() as any) })) as Project[];
     },
     enabled: !!clientId,
   });
@@ -78,21 +85,18 @@ export function useCreateProject() {
 
   return useMutation({
     mutationFn: async (project: Omit<Project, "id" | "created_at" | "updated_at" | "client">) => {
-      const { data, error } = await supabase
-        .from("projects")
-        .insert(project)
-        .select()
-        .single();
-
-      if (error) throw error;
-      return data;
+      const created_at = nowIso();
+      const updated_at = created_at;
+      const ref = await addDoc(collection(db, "projects"), { ...project, created_at, updated_at });
+      const snap = await getDoc(ref);
+      return { id: ref.id, ...(snap.data() as any) };
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["projects"] });
       toast({ title: "Projeto criado com sucesso!" });
     },
     onError: (error) => {
-      toast({ title: "Erro ao criar projeto", description: error.message, variant: "destructive" });
+      toast({ title: "Erro ao criar projeto", description: (error as Error).message, variant: "destructive" });
     },
   });
 }
@@ -102,23 +106,19 @@ export function useUpdateProject() {
 
   return useMutation({
     mutationFn: async ({ id, ...project }: Partial<Project> & { id: string }) => {
+      const ref = doc(db, "projects", id);
       const { client, ...projectData } = project as any;
-      const { data, error } = await supabase
-        .from("projects")
-        .update(projectData)
-        .eq("id", id)
-        .select()
-        .single();
-
-      if (error) throw error;
-      return data;
+      const updated_at = nowIso();
+      await updateDoc(ref, { ...projectData, updated_at });
+      const snap = await getDoc(ref);
+      return { id: snap.id, ...(snap.data() as any) };
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["projects"] });
       toast({ title: "Projeto atualizado com sucesso!" });
     },
     onError: (error) => {
-      toast({ title: "Erro ao atualizar projeto", description: error.message, variant: "destructive" });
+      toast({ title: "Erro ao atualizar projeto", description: (error as Error).message, variant: "destructive" });
     },
   });
 }
@@ -128,15 +128,15 @@ export function useDeleteProject() {
 
   return useMutation({
     mutationFn: async (id: string) => {
-      const { error } = await supabase.from("projects").delete().eq("id", id);
-      if (error) throw error;
+      const ref = doc(db, "projects", id);
+      await deleteDoc(ref);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["projects"] });
       toast({ title: "Projeto excluído com sucesso!" });
     },
     onError: (error) => {
-      toast({ title: "Erro ao excluir projeto", description: error.message, variant: "destructive" });
+      toast({ title: "Erro ao excluir projeto", description: (error as Error).message, variant: "destructive" });
     },
   });
 }

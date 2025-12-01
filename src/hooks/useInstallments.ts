@@ -1,20 +1,31 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { supabase } from "@/integrations/supabase/client";
 import { Installment } from "@/types/database";
 import { toast } from "@/hooks/use-toast";
+import { db, nowIso } from "@/integrations/firebase/client";
+import {
+  collection,
+  getDocs,
+  addDoc,
+  updateDoc,
+  deleteDoc,
+  doc,
+  query,
+  where,
+  orderBy,
+  getDoc,
+} from "firebase/firestore";
 
 export function useInstallments(projectId: string) {
   return useQuery({
     queryKey: ["installments", projectId],
     queryFn: async () => {
-      const { data, error } = await supabase
-        .from("installments")
-        .select("*")
-        .eq("project_id", projectId)
-        .order("installment_number", { ascending: true });
-
-      if (error) throw error;
-      return data as Installment[];
+      const q = query(
+        collection(db, "installments"),
+        where("project_id", "==", projectId),
+        orderBy("installment_number", "asc")
+      );
+      const snap = await getDocs(q);
+      return snap.docs.map(d => ({ id: d.id, ...(d.data() as any) })) as Installment[];
     },
     enabled: !!projectId,
   });
@@ -25,19 +36,20 @@ export function useCreateInstallments() {
 
   return useMutation({
     mutationFn: async (installments: Omit<Installment, "id" | "created_at">[]) => {
-      const { data, error } = await supabase
-        .from("installments")
-        .insert(installments)
-        .select();
-
-      if (error) throw error;
-      return data;
+      const created_at = nowIso();
+      const results: Installment[] = [];
+      for (const inst of installments) {
+        const ref = await addDoc(collection(db, "installments"), { ...inst, created_at });
+        const snap = await getDoc(ref);
+        results.push({ id: ref.id, ...(snap.data() as any) } as Installment);
+      }
+      return results;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["installments"] });
     },
     onError: (error) => {
-      toast({ title: "Erro ao criar parcelas", description: error.message, variant: "destructive" });
+      toast({ title: "Erro ao criar parcelas", description: (error as Error).message, variant: "destructive" });
     },
   });
 }
@@ -47,15 +59,10 @@ export function useUpdateInstallment() {
 
   return useMutation({
     mutationFn: async ({ id, ...installment }: Partial<Installment> & { id: string }) => {
-      const { data, error } = await supabase
-        .from("installments")
-        .update(installment)
-        .eq("id", id)
-        .select()
-        .single();
-
-      if (error) throw error;
-      return data;
+      const ref = doc(db, "installments", id);
+      await updateDoc(ref, { ...installment });
+      const snap = await getDoc(ref);
+      return { id: snap.id, ...(snap.data() as any) } as Installment;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["installments"] });
@@ -63,7 +70,7 @@ export function useUpdateInstallment() {
       toast({ title: "Parcela atualizada!" });
     },
     onError: (error) => {
-      toast({ title: "Erro ao atualizar parcela", description: error.message, variant: "destructive" });
+      toast({ title: "Erro ao atualizar parcela", description: (error as Error).message, variant: "destructive" });
     },
   });
 }
@@ -73,8 +80,10 @@ export function useDeleteInstallments() {
 
   return useMutation({
     mutationFn: async (projectId: string) => {
-      const { error } = await supabase.from("installments").delete().eq("project_id", projectId);
-      if (error) throw error;
+      // Exclusão em lote simples (carrega e deleta)
+      const q = query(collection(db, "installments"), where("project_id", "==", projectId));
+      const snap = await getDocs(q);
+      await Promise.all(snap.docs.map(d => deleteDoc(doc(db, "installments", d.id))));
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["installments"] });

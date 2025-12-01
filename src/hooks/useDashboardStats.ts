@@ -1,20 +1,18 @@
 import { useQuery } from "@tanstack/react-query";
-import { supabase } from "@/integrations/supabase/client";
+import { db } from "@/integrations/firebase/client";
+import { collection, getDocs } from "firebase/firestore";
 
 export function useDashboardStats() {
   return useQuery({
     queryKey: ["dashboard-stats"],
     queryFn: async () => {
-      const [clientsRes, projectsRes] = await Promise.all([
-        supabase.from("clients").select("id", { count: "exact" }),
-        supabase.from("projects").select("*"),
+      const [clientsSnap, projectsSnap] = await Promise.all([
+        getDocs(collection(db, "clients")),
+        getDocs(collection(db, "projects")),
       ]);
 
-      if (clientsRes.error) throw clientsRes.error;
-      if (projectsRes.error) throw projectsRes.error;
-
-      const projects = projectsRes.data || [];
-      const totalClients = clientsRes.count || 0;
+      const projects = projectsSnap.docs.map(d => ({ id: d.id, ...(d.data() as any) }));
+      const totalClients = clientsSnap.size;
 
       const totalReceived = projects.reduce((acc, p) => acc + Number(p.paid_value || 0), 0);
       const totalPending = projects.reduce((acc, p) => acc + (Number(p.total_value || 0) - Number(p.paid_value || 0)), 0);
@@ -22,7 +20,6 @@ export function useDashboardStats() {
       const completedProjects = projects.filter((p) => p.status === "entregue").length;
       const ticketMedio = projects.length > 0 ? totalReceived / projects.filter(p => Number(p.paid_value) > 0).length : 0;
 
-      // Monthly data for chart
       const monthlyData = getMonthlyData(projects);
 
       return {

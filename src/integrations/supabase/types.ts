@@ -1,3 +1,5 @@
+// Deprecated Supabase types file. No longer used after Firebase migration.
+export type Database = unknown;
 export type Json =
   | string
   | number
