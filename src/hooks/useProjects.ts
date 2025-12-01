@@ -13,6 +13,9 @@ import {
   query,
   orderBy,
   where,
+  limit,
+  startAfter,
+  QueryConstraint,
 } from "firebase/firestore";
 
 interface ProjectFilters {
@@ -25,25 +28,37 @@ interface ProjectFilters {
 export function useProjects(filters?: ProjectFilters) {
   return useQuery({
     queryKey: ["projects", filters],
+    // reduz re-fetch frequente em navegação
+    staleTime: 60_000,
+    gcTime: 5 * 60_000,
     queryFn: async () => {
-      const q = query(collection(db, "projects"), orderBy("created_at", "desc"));
+      const constraints: QueryConstraint[] = [orderBy("created_at", "desc"), limit(50)];
+      if (filters?.clientId) constraints.push(where("client_id", "==", filters.clientId));
+      if (filters?.status) constraints.push(where("status", "==", filters.status));
+      if (filters?.paymentStatus) constraints.push(where("payment_status", "==", filters.paymentStatus));
+      // technology não tem índice composto por padrão; manteremos filtro em memória para evitar erro de índice
+      const q = query(collection(db, "projects"), ...constraints);
       const snap = await getDocs(q);
       let projects = snap.docs.map((d) => ({ id: d.id, ...(d.data() as any) })) as Project[];
-
-      // Filtros em memória (simplificação; pode otimizar com queries compostas)
-      if (filters?.clientId) projects = projects.filter(p => p.client_id === filters.clientId);
-      if (filters?.status) projects = projects.filter(p => p.status === filters.status);
-      if (filters?.paymentStatus) projects = projects.filter(p => p.payment_status === filters.paymentStatus);
       if (filters?.technology) projects = projects.filter(p => p.technologies?.includes(filters.technology!));
 
-      // Carrega clientes associados
-      const clientIds = Array.from(new Set(projects.map(p => p.client_id).filter(Boolean)));
+      // Carrega clientes associados em lotes de até 10 via where("__name__", "in", ...)
+      const clientIds = Array.from(new Set(projects.map(p => p.client_id).filter(Boolean))) as string[];
       const clientsMap: Record<string, Client> = {};
-      await Promise.all(clientIds.map(async (cid) => {
-        const cref = doc(db, "clients", cid);
-        const csnap = await getDoc(cref);
-        if (csnap.exists()) clientsMap[cid] = { id: csnap.id, ...(csnap.data() as any) } as Client;
+
+      const batches: string[][] = [];
+      for (let i = 0; i < clientIds.length; i += 10) {
+        batches.push(clientIds.slice(i, i + 10));
+      }
+      await Promise.all(batches.map(async (batch) => {
+        if (batch.length === 0) return;
+        const qs = query(collection(db, "clients"), where("__name__", "in", batch));
+        const ss = await getDocs(qs);
+        ss.forEach(docSnap => {
+          clientsMap[docSnap.id] = { id: docSnap.id, ...(docSnap.data() as any) } as Client;
+        });
       }));
+
       return projects.map(p => ({ ...p, client: clientsMap[p.client_id] }));
     },
   });

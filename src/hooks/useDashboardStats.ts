@@ -1,14 +1,18 @@
 import { useQuery } from "@tanstack/react-query";
 import { db } from "@/integrations/firebase/client";
-import { collection, getDocs } from "firebase/firestore";
+import { collection, getDocs, query, orderBy, limit } from "firebase/firestore";
 
 export function useDashboardStats() {
   return useQuery({
     queryKey: ["dashboard-stats"],
+    staleTime: 60_000,
+    gcTime: 5 * 60_000,
     queryFn: async () => {
+      const clientsQ = query(collection(db, "clients"));
+      const projectsQ = query(collection(db, "projects"), orderBy("created_at", "desc"), limit(500));
       const [clientsSnap, projectsSnap] = await Promise.all([
-        getDocs(collection(db, "clients")),
-        getDocs(collection(db, "projects")),
+        getDocs(clientsQ),
+        getDocs(projectsQ),
       ]);
 
       const projects = projectsSnap.docs.map(d => ({ id: d.id, ...(d.data() as any) }));

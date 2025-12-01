@@ -32,6 +32,8 @@ function mapClientSnapshot(id: string, data: any): Client {
 export function useClients() {
   return useQuery({
     queryKey: ["clients"],
+    staleTime: 60_000,
+    gcTime: 5 * 60_000,
     queryFn: async () => {
       const q = query(collection(db, "clients"), orderBy("created_at", "desc"));
       const snap = await getDocs(q);
