@@ -87,9 +87,12 @@ export function useClientProjects(clientId: string) {
   return useQuery({
     queryKey: ["projects", "client", clientId],
     queryFn: async () => {
-      const q = query(collection(db, "projects"), where("client_id", "==", clientId), orderBy("created_at", "desc"));
+      // Evita necessidade de índice composto em Firestore (where + orderBy)
+      const q = query(collection(db, "projects"), where("client_id", "==", clientId));
       const snap = await getDocs(q);
-      return snap.docs.map(d => ({ id: d.id, ...(d.data() as any) })) as Project[];
+      const items = snap.docs.map(d => ({ id: d.id, ...(d.data() as any) })) as Project[];
+      // Ordena em memória por created_at desc
+      return items.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
     },
     enabled: !!clientId,
   });
