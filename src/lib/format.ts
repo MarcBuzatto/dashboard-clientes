@@ -7,7 +7,21 @@ export function formatCurrency(value: number): string {
 
 export function formatDate(date: string | null | undefined): string {
   if (!date) return "-";
-  return new Intl.DateTimeFormat("pt-BR").format(new Date(date));
+  // Evita deslocamento de fuso: strings "YYYY-MM-DD" são interpretadas como UTC pelo Date
+  // Parse local quando vier nesse formato
+  try {
+    const isoDateOnly = /^\d{4}-\d{2}-\d{2}$/;
+    let d: Date;
+    if (isoDateOnly.test(date)) {
+      const [y, m, dd] = date.split("-").map(Number);
+      d = new Date(y, m - 1, dd); // Data local sem deslocamento de timezone
+    } else {
+      d = new Date(date);
+    }
+    return new Intl.DateTimeFormat("pt-BR").format(d);
+  } catch {
+    return String(date);
+  }
 }
 
 export function formatPhone(phone: string | null | undefined): string {
