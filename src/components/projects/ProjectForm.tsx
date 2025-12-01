@@ -25,6 +25,7 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
+  DialogDescription,
 } from "@/components/ui/dialog";
 import { Project, PROJECT_TYPE_LABELS, PROJECT_STATUS_LABELS, PAYMENT_METHOD_LABELS, PAYMENT_STATUS_LABELS } from "@/types/database";
 import { useCreateProject, useUpdateProject } from "@/hooks/useProjects";
@@ -151,6 +152,9 @@ export function ProjectForm({ open, onOpenChange, project, defaultClientId }: Pr
           <DialogTitle>
             {project ? "Editar Projeto" : "Novo Projeto"}
           </DialogTitle>
+          <DialogDescription>
+            Preencha os campos abaixo e salve para {project ? "atualizar" : "criar"} o projeto.
+          </DialogDescription>
         </DialogHeader>
 
         <Form {...form}>
