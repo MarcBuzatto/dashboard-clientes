@@ -31,15 +31,24 @@ export function useProjects(filters?: ProjectFilters) {
     // reduz re-fetch frequente em navegação
     staleTime: 60_000,
     gcTime: 5 * 60_000,
+    refetchOnWindowFocus: false,
     queryFn: async () => {
-      const constraints: QueryConstraint[] = [orderBy("created_at", "desc"), limit(50)];
+      const constraints: QueryConstraint[] = [];
       if (filters?.clientId) constraints.push(where("client_id", "==", filters.clientId));
       if (filters?.status) constraints.push(where("status", "==", filters.status));
       if (filters?.paymentStatus) constraints.push(where("payment_status", "==", filters.paymentStatus));
-      // technology não tem índice composto por padrão; manteremos filtro em memória para evitar erro de índice
-      const q = query(collection(db, "projects"), ...constraints);
+      // Se não houver filtros (apenas listagem), podemos ordenar e limitar no servidor
+      const hasFilters = constraints.length > 0;
+      const base = collection(db, "projects");
+      const q = hasFilters ? query(base, ...constraints) : query(base, orderBy("created_at", "desc"), limit(50));
       const snap = await getDocs(q);
       let projects = snap.docs.map((d) => ({ id: d.id, ...(d.data() as any) })) as Project[];
+      if (!hasFilters) {
+        // já vindo ordenado/limitado do servidor
+      } else {
+        // ordenar localmente por created_at desc quando houver filtros
+        projects = projects.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+      }
       if (filters?.technology) projects = projects.filter(p => p.technologies?.includes(filters.technology!));
 
       // Carrega clientes associados em lotes de até 10 via where("__name__", "in", ...)
